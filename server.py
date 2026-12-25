@@ -1387,6 +1387,500 @@ def foundation_estimator(
 # ==========================================
 # END OF 16 ADDITIONAL TOOLS
 # ==========================================
+
+# ==============================================
+# CIVIL ENGINEER PRO - BUILDING PLANNING MODULE
+# 20 ADDITIONAL MCP TOOLS
+# Paste above if __name__ == "__main__":
+# ==============================================
+
+import math
+import json
+
+
+# 1. VASTU DIRECTION PLANNER
+@mcp.tool()
+def vastu_direction_planner(facing: str) -> dict:
+    """Give traditional Vastu room placement suggestions for a plot."""
+    directions = {
+        "north": {
+            "entrance": "North or suitable north-facing zone",
+            "kitchen": "South-East",
+            "master_bedroom": "South-West",
+            "pooja": "North-East",
+            "living": "North or East",
+            "toilet": "West or North-West, subject to layout"
+        },
+        "south": {
+            "entrance": "Suitable South-facing zone",
+            "kitchen": "South-East",
+            "master_bedroom": "South-West",
+            "pooja": "North-East",
+            "living": "North or East",
+            "toilet": "West or North-West, subject to layout"
+        },
+        "east": {
+            "entrance": "East-facing suitable zone",
+            "kitchen": "South-East",
+            "master_bedroom": "South-West",
+            "pooja": "North-East",
+            "living": "North or East",
+            "toilet": "West or North-West, subject to layout"
+        },
+        "west": {
+            "entrance": "West-facing suitable zone",
+            "kitchen": "South-East",
+            "master_bedroom": "South-West",
+            "pooja": "North-East",
+            "living": "North or East",
+            "toilet": "West or North-West, subject to layout"
+        }
+    }
+    key = facing.strip().lower()
+    if key not in directions:
+        return {"error": "Facing must be north, south, east or west."}
+    return {
+        "facing": key,
+        "traditional_vastu_suggestions": directions[key],
+        "note": "Traditional guidance only; not a scientific or statutory building rule."
+    }
+
+
+# 2. AUTOMATIC CONCEPT FLOOR PLANNER
+@mcp.tool()
+def automatic_floor_planner(
+    plot_width_ft: float,
+    plot_depth_ft: float,
+    front_setback_ft: float = 10,
+    rear_setback_ft: float = 5,
+    side_setback_ft: float = 3
+) -> dict:
+    """Calculate a buildable rectangular envelope for concept planning."""
+    if min(plot_width_ft, plot_depth_ft) <= 0:
+        return {"error": "Plot dimensions must be positive."}
+    if min(front_setback_ft, rear_setback_ft, side_setback_ft) < 0:
+        return {"error": "Setbacks cannot be negative."}
+
+    width = plot_width_ft - 2 * side_setback_ft
+    depth = plot_depth_ft - front_setback_ft - rear_setback_ft
+    if min(width, depth) <= 0:
+        return {"error": "Setbacks leave no usable building area."}
+
+    return {
+        "plot_area_sqft": round(plot_width_ft * plot_depth_ft, 2),
+        "buildable_width_ft": round(width, 2),
+        "buildable_depth_ft": round(depth, 2),
+        "maximum_envelope_area_sqft": round(width * depth, 2),
+        "note": "Concept envelope only. Confirm local development-control rules."
+    }
+
+
+# 3. MANUAL ROOM PLANNER
+@mcp.tool()
+def manual_room_planner(
+    room_name: str,
+    length_ft: float,
+    width_ft: float
+) -> dict:
+    """Calculate room area and perimeter from manually entered dimensions."""
+    if min(length_ft, width_ft) <= 0:
+        return {"error": "Room dimensions must be positive."}
+    return {
+        "room": room_name,
+        "length_ft": length_ft,
+        "width_ft": width_ft,
+        "area_sqft": round(length_ft * width_ft, 2),
+        "perimeter_ft": round(2 * (length_ft + width_ft), 2)
+    }
+
+
+# 4. ROOM DIMENSION SUGGESTER
+@mcp.tool()
+def room_dimension_suggester(
+    room_type: str,
+    target_area_sqft: float
+) -> dict:
+    """Suggest a simple rectangular room size for a target area."""
+    if target_area_sqft <= 0:
+        return {"error": "Area must be positive."}
+    ratios = {
+        "bedroom": 1.25,
+        "master bedroom": 1.3,
+        "living": 1.5,
+        "kitchen": 1.2,
+        "bathroom": 1.0,
+        "pooja": 1.0,
+        "study": 1.2,
+        "dining": 1.3,
+        "store": 1.0
+    }
+    key = room_type.strip().lower()
+    ratio = ratios.get(key, 1.25)
+    width = math.sqrt(target_area_sqft / ratio)
+    length = target_area_sqft / width
+    return {
+        "room_type": room_type,
+        "suggested_length_ft": round(length, 2),
+        "suggested_width_ft": round(width, 2),
+        "area_sqft": target_area_sqft,
+        "note": "Concept dimensions; verify furniture, circulation and local requirements."
+    }
+
+
+# 5. DOOR AND WINDOW SCHEDULE
+@mcp.tool()
+def door_window_schedule(
+    door_count: int,
+    door_width_ft: float,
+    door_height_ft: float,
+    window_count: int,
+    window_width_ft: float,
+    window_height_ft: float
+) -> dict:
+    """Prepare a basic door and window area schedule."""
+    if min(door_count, window_count) < 0 or min(
+        door_width_ft, door_height_ft, window_width_ft, window_height_ft
+    ) < 0:
+        return {"error": "Counts and dimensions cannot be negative."}
+    return {
+        "door_count": door_count,
+        "total_door_area_sqft": round(
+            door_count * door_width_ft * door_height_ft, 2
+        ),
+        "window_count": window_count,
+        "total_window_area_sqft": round(
+            window_count * window_width_ft * window_height_ft, 2
+        )
+    }
+
+
+# 6. PARKING PLANNER
+@mcp.tool()
+def parking_planner(
+    car_count: int,
+    car_width_ft: float = 8.5,
+    car_length_ft: float = 16,
+    circulation_factor: float = 1.5
+) -> dict:
+    """Estimate parking area including a circulation allowance."""
+    if car_count <= 0 or min(car_width_ft, car_length_ft, circulation_factor) <= 0:
+        return {"error": "Inputs must be positive."}
+    base = car_count * car_width_ft * car_length_ft
+    return {
+        "car_count": car_count,
+        "basic_vehicle_area_sqft": round(base, 2),
+        "estimated_total_area_sqft": round(base * circulation_factor, 2),
+        "note": "Check turning radius, column positions, ramp and local parking rules."
+    }
+
+
+# 7. STAIRCASE GEOMETRY PLANNER
+@mcp.tool()
+def staircase_geometry_planner(
+    floor_height_ft: float,
+    riser_in: float = 7,
+    tread_in: float = 10
+) -> dict:
+    """Estimate stair riser count and horizontal going."""
+    if min(floor_height_ft, riser_in, tread_in) <= 0:
+        return {"error": "All dimensions must be positive."}
+    total_rise_in = floor_height_ft * 12
+    risers = math.ceil(total_rise_in / riser_in)
+    actual_riser = total_rise_in / risers
+    goings = max(risers - 1, 0)
+    return {
+        "number_of_risers": risers,
+        "actual_riser_height_in": round(actual_riser, 2),
+        "tread_depth_in": tread_in,
+        "approx_straight_flight_run_ft": round(goings * tread_in / 12, 2),
+        "note": "Check headroom, landing, width, handrails and applicable stair codes."
+    }
+
+
+# 8. KITCHEN PLANNER
+@mcp.tool()
+def kitchen_planner(
+    length_ft: float,
+    width_ft: float,
+    layout_type: str = "L-shaped"
+) -> dict:
+    """Calculate kitchen area and provide a basic layout checklist."""
+    if min(length_ft, width_ft) <= 0:
+        return {"error": "Dimensions must be positive."}
+    return {
+        "kitchen_area_sqft": round(length_ft * width_ft, 2),
+        "layout_type": layout_type,
+        "zones": ["Refrigerator", "Sink", "Preparation counter", "Cooktop"],
+        "note": "Maintain safe clearances, ventilation and service access."
+    }
+
+
+# 9. BATHROOM PLANNER
+@mcp.tool()
+def bathroom_planner(
+    length_ft: float,
+    width_ft: float,
+    include_shower: bool = True
+) -> dict:
+    """Calculate bathroom area and basic fixture checklist."""
+    if min(length_ft, width_ft) <= 0:
+        return {"error": "Dimensions must be positive."}
+    fixtures = ["WC", "Wash basin"]
+    if include_shower:
+        fixtures.append("Shower")
+    return {
+        "area_sqft": round(length_ft * width_ft, 2),
+        "fixtures": fixtures,
+        "note": "Verify door swing, waterproofing, ventilation and accessibility."
+    }
+
+
+# 10. ELECTRICAL LOAD PLANNER
+@mcp.tool()
+def electrical_load_planner(
+    lighting_w: float,
+    fan_w: float,
+    socket_load_w: float,
+    ac_load_w: float = 0,
+    other_load_w: float = 0
+) -> dict:
+    """Estimate connected electrical load in watts and kW."""
+    loads = [lighting_w, fan_w, socket_load_w, ac_load_w, other_load_w]
+    if min(loads) < 0:
+        return {"error": "Loads cannot be negative."}
+    total = sum(loads)
+    return {
+        "connected_load_w": round(total, 2),
+        "connected_load_kw": round(total / 1000, 3),
+        "note": "Not a demand or sanctioned-load calculation. Engineer must select circuits and protection."
+    }
+
+
+# 11. LIGHTING PLANNER
+@mcp.tool()
+def lighting_planner(
+    room_area_m2: float,
+    target_lux: float,
+    lamp_lumens: float,
+    utilization_factor: float = 0.6,
+    maintenance_factor: float = 0.8
+) -> dict:
+    """Estimate number of luminaires using the lumen method."""
+    if min(room_area_m2, target_lux, lamp_lumens,
+           utilization_factor, maintenance_factor) <= 0:
+        return {"error": "All inputs must be positive."}
+    if utilization_factor > 1 or maintenance_factor > 1:
+        return {"error": "Utilization and maintenance factors must not exceed 1."}
+    count = math.ceil(
+        room_area_m2 * target_lux /
+        (lamp_lumens * utilization_factor * maintenance_factor)
+    )
+    return {
+        "estimated_luminaires": count,
+        "target_lux": target_lux,
+        "note": "Verify uniformity, glare, colour rendering and actual product photometry."
+    }
+
+
+# 12. WATER SUPPLY PLANNER
+@mcp.tool()
+def water_supply_planner(
+    occupants: int,
+    litres_per_person_per_day: float = 135
+) -> dict:
+    """Estimate daily domestic water demand."""
+    if occupants <= 0 or litres_per_person_per_day <= 0:
+        return {"error": "Occupants and consumption must be positive."}
+    daily = occupants * litres_per_person_per_day
+    return {
+        "daily_water_demand_litres": round(daily, 2),
+        "daily_water_demand_kl": round(daily / 1000, 3),
+        "note": "Confirm applicable local water-supply standards and actual usage."
+    }
+
+
+# 13. PIPE FLOW PLANNER
+@mcp.tool()
+def pipe_flow_planner(
+    flow_litres_per_second: float,
+    velocity_m_per_second: float
+) -> dict:
+    """Estimate theoretical internal pipe diameter from flow and velocity."""
+    if min(flow_litres_per_second, velocity_m_per_second) <= 0:
+        return {"error": "Flow and velocity must be positive."}
+    flow_m3s = flow_litres_per_second / 1000
+    area = flow_m3s / velocity_m_per_second
+    diameter_m = math.sqrt(4 * area / math.pi)
+    return {
+        "theoretical_internal_diameter_mm": round(diameter_m * 1000, 2),
+        "flow_lps": flow_litres_per_second,
+        "velocity_mps": velocity_m_per_second,
+        "note": "Check pressure loss, fittings, material, residual pressure and code limits."
+    }
+
+
+# 14. SANITARY DRAINAGE PLANNER
+@mcp.tool()
+def sanitary_drainage_planner(
+    pipe_length_m: float,
+    slope_percent: float
+) -> dict:
+    """Calculate fall over a sanitary drainage pipe length."""
+    if pipe_length_m <= 0 or slope_percent <= 0:
+        return {"error": "Length and slope must be positive."}
+    fall_mm = pipe_length_m * slope_percent / 100 * 1000
+    return {
+        "pipe_length_m": pipe_length_m,
+        "slope_percent": slope_percent,
+        "required_fall_mm": round(fall_mm, 2),
+        "note": "Select slope and pipe diameter according to applicable plumbing standards."
+    }
+
+
+# 15. SEPTIC TANK ESTIMATOR
+@mcp.tool()
+def septic_tank_estimator(
+    occupants: int,
+    litres_per_person_per_day: float = 90,
+    retention_days: float = 1
+) -> dict:
+    """Estimate preliminary liquid capacity for a septic tank."""
+    if min(occupants, litres_per_person_per_day, retention_days) <= 0:
+        return {"error": "Inputs must be positive."}
+    capacity = occupants * litres_per_person_per_day * retention_days
+    return {
+        "preliminary_liquid_capacity_litres": round(capacity, 2),
+        "preliminary_liquid_capacity_m3": round(capacity / 1000, 3),
+        "note": "Does not include sludge storage, freeboard or local regulatory requirements."
+    }
+
+
+# 16. RAINWATER HARVESTING PLANNER
+@mcp.tool()
+def rainwater_harvesting_planner(
+    roof_area_m2: float,
+    rainfall_mm: float,
+    runoff_coefficient: float = 0.8
+) -> dict:
+    """Estimate roof rainwater collection potential."""
+    if min(roof_area_m2, rainfall_mm) < 0:
+        return {"error": "Area and rainfall cannot be negative."}
+    if not 0 <= runoff_coefficient <= 1:
+        return {"error": "Runoff coefficient must be between 0 and 1."}
+    litres = roof_area_m2 * rainfall_mm * runoff_coefficient
+    return {
+        "estimated_collection_litres": round(litres, 2),
+        "estimated_collection_m3": round(litres / 1000, 3)
+    }
+
+
+# 17. HVAC COOLING LOAD SCREEN
+@mcp.tool()
+def hvac_cooling_load_screen(
+    room_area_sqft: float,
+    watts_per_sqft: float = 50
+) -> dict:
+    """Very preliminary area-based cooling load screen."""
+    if min(room_area_sqft, watts_per_sqft) <= 0:
+        return {"error": "Inputs must be positive."}
+    watts = room_area_sqft * watts_per_sqft
+    return {
+        "screening_load_w": round(watts, 2),
+        "screening_load_kw": round(watts / 1000, 2),
+        "note": "Not an HVAC design. Use a full heat-gain calculation for equipment selection."
+    }
+
+
+# 18. SOLAR ROOFTOP PLANNER
+@mcp.tool()
+def solar_rooftop_planner(
+    usable_roof_area_m2: float,
+    panel_area_m2: float = 2,
+    panel_capacity_kw: float = 0.55
+) -> dict:
+    """Estimate rooftop solar panel count and DC capacity."""
+    if min(usable_roof_area_m2, panel_area_m2, panel_capacity_kw) <= 0:
+        return {"error": "Inputs must be positive."}
+    count = math.floor(usable_roof_area_m2 / panel_area_m2)
+    return {
+        "estimated_panel_count": count,
+        "estimated_capacity_kw": round(count * panel_capacity_kw, 2),
+        "note": "Allow for setbacks, shading, tilt, access paths and structural capacity."
+    }
+
+
+# 19. FIRE SAFETY PLANNING CHECKLIST
+@mcp.tool()
+def fire_safety_planning_checklist(
+    building_use: str,
+    floor_count: int,
+    building_height_m: float
+) -> dict:
+    """Create a preliminary fire-safety review checklist."""
+    if floor_count <= 0 or building_height_m <= 0:
+        return {"error": "Floor count and height must be positive."}
+    return {
+        "building_use": building_use,
+        "floor_count": floor_count,
+        "height_m": building_height_m,
+        "review_items": [
+            "Means of escape and exit widths",
+            "Travel distances",
+            "Fire detection and alarm",
+            "Fire extinguishers and hose systems",
+            "Emergency lighting and signage",
+            "Fire service access",
+            "Applicable fire authority approvals"
+        ],
+        "note": "Checklist only. Fire strategy must be designed to applicable regulations."
+    }
+
+
+# 20. FURNITURE LAYOUT PLANNER
+@mcp.tool()
+def furniture_layout_planner(
+    room_length_ft: float,
+    room_width_ft: float,
+    furniture_items_json: str
+) -> dict:
+    """Check manually entered furniture rectangles against room boundaries."""
+    if min(room_length_ft, room_width_ft) <= 0:
+        return {"error": "Room dimensions must be positive."}
+    try:
+        items = json.loads(furniture_items_json)
+        if not isinstance(items, list):
+            return {"error": "Furniture input must be a JSON list."}
+    except Exception:
+        return {"error": "Invalid furniture JSON."}
+
+    results = []
+    for item in items:
+        try:
+            x = float(item["x"])
+            y = float(item["y"])
+            w = float(item["width"])
+            h = float(item["height"])
+            inside = (
+                x >= 0 and y >= 0 and w > 0 and h > 0
+                and x + w <= room_length_ft
+                and y + h <= room_width_ft
+            )
+            results.append({
+                "name": str(item.get("name", "Furniture")),
+                "inside_room": inside
+            })
+        except (KeyError, TypeError, ValueError):
+            results.append({"error": "Each item needs x, y, width and height."})
+
+    return {
+        "room_size_ft": [room_length_ft, room_width_ft],
+        "furniture_checks": results
+    }
+
+
+# ==============================================
+# END OF BUILDING PLANNING MODULE
+# ==============================================
 if __name__ == "__main__":
     mcp.run(
         transport="streamable-http",
