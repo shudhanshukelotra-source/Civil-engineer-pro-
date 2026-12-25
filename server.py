@@ -128,6 +128,127 @@ def rcc_beam_design(
         "provided_Ast_mm2": round(Ast_provided, 2),
         "warning": "Verify spacing, cover, shear, deflection, anchorage, ductility and all applicable IS 456 provisions before construction."
     }
+
+import math
+
+@mcp.tool()
+def rcc_column_design(
+    width_mm: float,
+    depth_mm: float,
+    fck_mpa: float,
+    fy_mpa: float,
+    factored_load_kn: float,
+    effective_length_x_mm: float,
+    effective_length_y_mm: float,
+    number_of_bars: int,
+    bar_diameter_mm: float,
+    tie_diameter_mm: float = 8
+):
+    """
+    Preliminary RCC rectangular tied column calculation.
+    IS 456:2000 axial capacity check for short columns.
+    Not a complete structural design.
+    """
+
+    if min(width_mm, depth_mm, fck_mpa, fy_mpa,
+           factored_load_kn, effective_length_x_mm,
+           effective_length_y_mm, bar_diameter_mm,
+           tie_diameter_mm) <= 0:
+        return {"status": "error", "message": "All dimensions and strengths must be positive."}
+
+    if number_of_bars < 4:
+        return {"status": "error", "message": "Rectangular column requires at least 4 longitudinal bars."}
+
+    Ag = width_mm * depth_mm
+    bar_area = math.pi * bar_diameter_mm**2 / 4
+    Ast_provided = number_of_bars * bar_area
+    Ac = Ag - Ast_provided
+
+    if Ac <= 0:
+        return {"status": "error", "message": "Provided reinforcement exceeds gross column area."}
+
+    steel_percent = Ast_provided / Ag * 100
+    Ast_min = 0.008 * Ag
+    Ast_max = 0.06 * Ag
+
+    # IS 456 short column slenderness checks
+    slenderness_x = effective_length_x_mm / width_mm
+    slenderness_y = effective_length_y_mm / depth_mm
+
+    is_short = slenderness_x <= 12 and slenderness_y <= 12
+
+    # Minimum eccentricity checks
+    emin_x = max(
+        effective_length_x_mm / 500 + width_mm / 30, 20
+    )
+    emin_y = max(
+        effective_length_y_mm / 500 + depth_mm / 30, 20
+    )
+
+    eccentricity_ok = (
+        emin_x <= 0.05 * width_mm
+        and emin_y <= 0.05 * depth_mm
+    )
+
+    # IS 456 Clause 39.3 axial capacity expression
+    axial_capacity_kn = (
+        0.4 * fck_mpa * Ac
+        + 0.67 * fy_mpa * Ast_provided
+    ) / 1000
+
+    # Preliminary required longitudinal steel
+    denominator = 0.67 * fy_mpa - 0.4 * fck_mpa
+
+    if denominator <= 0:
+        return {"status": "error", "message": "Invalid material strength combination."}
+
+    Ast_required = max(
+        Ast_min,
+        (factored_load_kn * 1000 - 0.4 * fck_mpa * Ag) / denominator
+    )
+
+    # Lateral tie spacing limits
+    tie_min_diameter = max(6, bar_diameter_mm / 4)
+    tie_max_spacing = min(
+        width_mm,
+        depth_mm,
+        16 * bar_diameter_mm,
+        300
+    )
+
+    capacity_ok = axial_capacity_kn >= factored_load_kn
+    steel_ok = Ast_min <= Ast_provided <= Ast_max
+    tie_diameter_ok = tie_diameter_mm >= tie_min_diameter
+
+    axial_formula_applicable = is_short and eccentricity_ok
+
+    return {
+        "status": "success",
+        "design_type": "Preliminary short tied rectangular column",
+        "gross_area_mm2": round(Ag, 2),
+        "minimum_steel_mm2": round(Ast_min, 2),
+        "maximum_steel_mm2": round(Ast_max, 2),
+        "required_steel_mm2": round(Ast_required, 2),
+        "provided_steel_mm2": round(Ast_provided, 2),
+        "steel_percentage": round(steel_percent, 2),
+        "axial_capacity_kn": round(axial_capacity_kn, 2),
+        "factored_load_kn": factored_load_kn,
+        "slenderness_x": round(slenderness_x, 2),
+        "slenderness_y": round(slenderness_y, 2),
+        "minimum_eccentricity_x_mm": round(emin_x, 2),
+        "minimum_eccentricity_y_mm": round(emin_y, 2),
+        "maximum_tie_spacing_mm": round(tie_max_spacing, 2),
+        "minimum_tie_diameter_mm": round(tie_min_diameter, 2),
+        "checks": {
+            "short_column": is_short,
+            "minimum_eccentricity_condition": eccentricity_ok,
+            "axial_formula_applicable": axial_formula_applicable,
+            "axial_capacity_check": capacity_ok,
+            "reinforcement_percentage_check": steel_ok,
+            "tie_diameter_check": tie_diameter_ok
+        },
+        "warning": "Preliminary axial check only. If any applicability check fails, a full axial-moment interaction design and detailing verification is required. Do not use this output directly for construction."
+    }
 if __name__ == "__main__":
     mcp.run(
         transport="streamable-http",
