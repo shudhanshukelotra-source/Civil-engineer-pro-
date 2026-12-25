@@ -249,6 +249,219 @@ def rcc_column_design(
         },
         "warning": "Preliminary axial check only. If any applicability check fails, a full axial-moment interaction design and detailing verification is required. Do not use this output directly for construction."
     }
+
+@mcp.tool()
+def rcc_slab_design(
+    design_type: str,
+    span_x_m: float,
+    span_y_m: float,
+    thickness_mm: float,
+    cover_mm: float,
+    fck_mpa: float,
+    fy_mpa: float,
+    live_load_kn_m2: float,
+    floor_finish_kn_m2: float = 1.0,
+    bar_diameter_mm: float = 10,
+    distribution_bar_diameter_mm: float = 8,
+    support_type: str = "simply_supported",
+    moment_coefficient: float = 0.125,
+    alpha_x: float = 0.062,
+    alpha_y: float = 0.047
+):
+    """
+    Preliminary RCC slab flexural design calculator.
+    IS 456:2000 basis.
+    One-way and two-way slab calculations.
+    Not a complete structural design.
+    """
+
+    if design_type not in ["one_way", "two_way"]:
+        return {"status": "error", "message": "design_type must be one_way or two_way."}
+
+    if support_type not in ["simply_supported", "cantilever", "custom"]:
+        return {"status": "error", "message": "Invalid support_type."}
+
+    values = [
+        span_x_m, span_y_m, thickness_mm, cover_mm,
+        fck_mpa, fy_mpa, live_load_kn_m2,
+        floor_finish_kn_m2, bar_diameter_mm,
+        distribution_bar_diameter_mm
+    ]
+
+    if any(v <= 0 for v in values):
+        return {"status": "error", "message": "All dimensions, loads and material strengths must be positive."}
+
+    if cover_mm + bar_diameter_mm >= thickness_mm:
+        return {"status": "error", "message": "Insufficient slab depth for the specified cover and bars."}
+
+    if design_type == "two_way" and span_y_m / span_x_m >= 2:
+        return {
+            "status": "error",
+            "message": "For two-way slab design, longer span / shorter span must be less than 2. Check one-way slab design."
+        }
+
+    if design_type == "one_way":
+        if support_type == "simply_supported":
+            coefficient = 0.125
+        elif support_type == "cantilever":
+            coefficient = 0.5
+        else:
+            if moment_coefficient <= 0:
+                return {"status": "error", "message": "Custom moment coefficient must be positive."}
+            coefficient = moment_coefficient
+
+    if design_type == "two_way" and (alpha_x <= 0 or alpha_y <= 0):
+        return {"status": "error", "message": "Two-way slab coefficients must be positive."}
+
+    # Loads per square metre
+    self_weight = (thickness_mm / 1000) * 25
+    dead_load = self_weight + floor_finish_kn_m2
+    service_load = dead_load + live_load_kn_m2
+    factored_load = 1.5 * service_load
+
+    # Slab design strip width
+    b = 1000
+
+    # IS 456 limiting neutral axis ratio
+    if fy_mpa <= 250:
+        xu_max_ratio = 0.53
+        min_steel_percent = 0.15
+    elif fy_mpa <= 415:
+        xu_max_ratio = 0.48
+        min_steel_percent = 0.12
+    else:
+        xu_max_ratio = 0.46
+        min_steel_percent = 0.12
+
+    def calculate_steel(moment_knm, effective_depth):
+        Mu = moment_knm * 1e6
+
+        xu_max = xu_max_ratio * effective_depth
+        Ast_min = min_steel_percent / 100 * b * thickness_mm
+
+        Ast_lim = (
+            0.36 * fck_mpa * b * xu_max
+            / (0.87 * fy_mpa)
+        )
+
+        Mu_lim = (
+            0.36 * fck_mpa * b * xu_max
+            * (effective_depth - 0.42 * xu_max)
+        )
+
+        if Mu > Mu_lim:
+            return {
+                "status": "error",
+                "message": "Moment exceeds limiting moment. Increase slab depth or redesign."
+            }
+
+        low = 0.0
+        high = Ast_lim
+
+        for _ in range(100):
+            mid = (low + high) / 2
+            xu = 0.87 * fy_mpa * mid / (0.36 * fck_mpa * b)
+
+            capacity = (
+                0.87 * fy_mpa * mid
+                * (effective_depth - 0.42 * xu)
+            )
+
+            if capacity < Mu:
+                low = mid
+            else:
+                high = mid
+
+        Ast_required = max(high, Ast_min)
+
+        bar_area = math.pi * bar_diameter_mm**2 / 4
+        spacing = (bar_area * 1000 / Ast_required)
+
+        max_spacing = min(3 * effective_depth, 300)
+        provided_spacing = min(spacing, max_spacing)
+
+        Ast_provided = bar_area * 1000 / provided_spacing
+
+        return {
+            "required_Ast_mm2_per_m": round(Ast_required, 2),
+            "minimum_Ast_mm2_per_m": round(Ast_min, 2),
+            "provided_Ast_mm2_per_m": round(Ast_provided, 2),
+            "bar_diameter_mm": bar_diameter_mm,
+            "bar_spacing_mm": round(provided_spacing, 2),
+            "maximum_spacing_mm": round(max_spacing, 2),
+            "limiting_moment_kNm_per_m": round(Mu_lim / 1e6, 2),
+            "moment_kNm_per_m": round(moment_knm, 2),
+            "flexural_capacity_check": Ast_provided >= Ast_required
+        }
+
+    d_x = thickness_mm - cover_mm - bar_diameter_mm / 2
+
+    if design_type == "one_way":
+        moment_x = (
+            coefficient * factored_load
+            * span_x_m**2
+        )
+
+        main_steel = calculate_steel(moment_x, d_x)
+
+        if main_steel.get("status") == "error":
+            return main_steel
+
+        # Distribution steel: minimum slab reinforcement
+        dist_area = math.pi * distribution_bar_diameter_mm**2 / 4
+        dist_Ast_min = min_steel_percent / 100 * 1000 * thickness_mm
+        dist_spacing = min(
+            dist_area * 1000 / dist_Ast_min,
+            min(5 * thickness_mm, 450)
+        )
+
+        return {
+            "status": "success",
+            "design_type": "One-way slab",
+            "self_weight_kn_m2": round(self_weight, 2),
+            "dead_load_kn_m2": round(dead_load, 2),
+            "service_load_kn_m2": round(service_load, 2),
+            "factored_load_kn_m2": round(factored_load, 2),
+            "effective_depth_mm": round(d_x, 2),
+            "main_reinforcement": main_steel,
+            "distribution_reinforcement": {
+                "minimum_Ast_mm2_per_m": round(dist_Ast_min, 2),
+                "bar_diameter_mm": distribution_bar_diameter_mm,
+                "spacing_mm": round(dist_spacing, 2)
+            },
+            "warning": "Preliminary flexural design only. Shear, deflection, development length, support moments and detailing must be checked separately."
+        }
+
+    # Two-way slab: shorter span is span_x
+    d_y = thickness_mm - cover_mm - bar_diameter_mm * 1.5
+
+    if d_y <= 0:
+        return {"status": "error", "message": "Insufficient effective depth for second reinforcement layer."}
+
+    moment_x = alpha_x * factored_load * span_x_m**2
+    moment_y = alpha_y * factored_load * span_x_m**2
+
+    steel_x = calculate_steel(moment_x, d_x)
+    steel_y = calculate_steel(moment_y, d_y)
+
+    if steel_x.get("status") == "error":
+        return {"status": "error", "direction": "X", "details": steel_x}
+
+    if steel_y.get("status") == "error":
+        return {"status": "error", "direction": "Y", "details": steel_y}
+
+    return {
+        "status": "success",
+        "design_type": "Two-way slab",
+        "span_ratio": round(span_y_m / span_x_m, 2),
+        "self_weight_kn_m2": round(self_weight, 2),
+        "dead_load_kn_m2": round(dead_load, 2),
+        "service_load_kn_m2": round(service_load, 2),
+        "factored_load_kn_m2": round(factored_load, 2),
+        "short_direction_X": steel_x,
+        "long_direction_Y": steel_y,
+        "warning": "User-supplied alpha coefficients must be selected from the applicable IS 456 moment coefficient tables for the actual support conditions and aspect ratio. Preliminary flexural design only; other structural checks are not included."
+    }
 if __name__ == "__main__":
     mcp.run(
         transport="streamable-http",
