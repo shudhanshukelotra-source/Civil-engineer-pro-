@@ -462,6 +462,251 @@ def rcc_slab_design(
         "long_direction_Y": steel_y,
         "warning": "User-supplied alpha coefficients must be selected from the applicable IS 456 moment coefficient tables for the actual support conditions and aspect ratio. Preliminary flexural design only; other structural checks are not included."
     }
+
+@mcp.tool()
+def rcc_footing_design(
+    column_load_kn: float,
+    sbc_kn_m2: float,
+    footing_length_m: float,
+    footing_width_m: float,
+    column_length_mm: float,
+    column_width_mm: float,
+    thickness_mm: float,
+    cover_mm: float,
+    fck_mpa: float,
+    fy_mpa: float,
+    bar_diameter_mm: float = 12,
+    footing_weight_factor: float = 1.10
+):
+    """
+    Preliminary isolated rectangular RCC footing calculator.
+    IS 456:2000 basis.
+    Not a complete structural design.
+    """
+
+    values = [
+        column_load_kn, sbc_kn_m2,
+        footing_length_m, footing_width_m,
+        column_length_mm, column_width_mm,
+        thickness_mm, cover_mm, fck_mpa,
+        fy_mpa, bar_diameter_mm, footing_weight_factor
+    ]
+
+    if any(v <= 0 for v in values):
+        return {
+            "status": "error",
+            "message": "All inputs must be positive."
+        }
+
+    if (column_length_mm / 1000 >= footing_length_m
+            or column_width_mm / 1000 >= footing_width_m):
+        return {
+            "status": "error",
+            "message": "Footing must be larger than the column in both directions."
+        }
+
+    area = footing_length_m * footing_width_m
+    self_weight = (
+        area * (thickness_mm / 1000) * 25
+        * footing_weight_factor
+    )
+
+    # Gross service soil pressure
+    service_total_load = column_load_kn + self_weight
+    service_pressure = service_total_load / area
+
+    # Net factored pressure for structural design.
+    # Footing self-weight is excluded from this net pressure.
+    factored_column_load = 1.5 * column_load_kn
+    qu = factored_column_load / area
+
+    # Effective depth
+    d = thickness_mm - cover_mm - bar_diameter_mm / 2
+
+    if d <= 0:
+        return {
+            "status": "error",
+            "message": "Effective depth is zero or negative."
+        }
+
+    lx = footing_length_m - column_length_mm / 1000
+    ly = footing_width_m - column_width_mm / 1000
+
+    projection_x = lx / 2
+    projection_y = ly / 2
+
+    # Flexural moments at column faces, per metre width
+    Mu_x = qu * projection_x**2 / 2
+    Mu_y = qu * projection_y**2 / 2
+
+    # Minimum reinforcement assumption for HYSD bars
+    Ast_min = 0.0012 * 1000 * thickness_mm
+
+    xu_max_ratio = 0.48 if fy_mpa <= 415 else 0.46
+
+    def flexural_steel(moment_knm):
+        Mu = moment_knm * 1e6
+        xu_max = xu_max_ratio * d
+
+        Mu_lim = (
+            0.36 * fck_mpa * 1000 * xu_max
+            * (d - 0.42 * xu_max)
+        )
+
+        if Mu > Mu_lim:
+            return {
+                "status": "error",
+                "message": "Moment exceeds limiting moment. Increase depth or redesign."
+            }
+
+        low = 0.0
+        high = 0.04 * 1000 * thickness_mm
+
+        for _ in range(100):
+            mid = (low + high) / 2
+            xu = 0.87 * fy_mpa * mid / (
+                0.36 * fck_mpa * 1000
+            )
+
+            capacity = (
+                0.87 * fy_mpa * mid
+                * (d - 0.42 * xu)
+            )
+
+            if capacity < Mu:
+                low = mid
+            else:
+                high = mid
+
+        Ast_req = max(high, Ast_min)
+
+        bar_area = math.pi * bar_diameter_mm**2 / 4
+        spacing = min(
+            bar_area * 1000 / Ast_req,
+            300
+        )
+
+        Ast_provided = bar_area * 1000 / spacing
+
+        return {
+            "required_Ast_mm2_per_m": round(Ast_req, 2),
+            "provided_Ast_mm2_per_m": round(Ast_provided, 2),
+            "minimum_Ast_mm2_per_m": round(Ast_min, 2),
+            "bar_diameter_mm": bar_diameter_mm,
+            "spacing_mm": round(spacing, 2),
+            "moment_kNm_per_m": round(moment_knm, 2),
+            "limiting_moment_kNm_per_m": round(Mu_lim / 1e6, 2),
+            "flexural_check": Ast_provided >= Ast_req
+        }
+
+    steel_x = flexural_steel(Mu_x)
+    steel_y = flexural_steel(Mu_y)
+
+    if steel_x.get("status") == "error":
+        return {"status": "error", "direction": "X", "details": steel_x}
+
+    if steel_y.get("status") == "error":
+        return {"status": "error", "direction": "Y", "details": steel_y}
+
+    # One-way shear stress at distance d from column face
+    d_m = d / 1000
+
+    shear_depth_x = max(0, projection_x - d_m)
+    shear_depth_y = max(0, projection_y - d_m)
+
+    Vx_kn_per_m = qu * shear_depth_x
+    Vy_kn_per_m = qu * shear_depth_y
+
+    tau_x = Vx_kn_per_m * 1000 / (1000 * d)
+    tau_y = Vy_kn_per_m * 1000 / (1000 * d)
+
+    # Punching shear at d/2 from column faces
+    cx = column_length_mm / 1000
+    cy = column_width_mm / 1000
+
+    critical_area = (cx + d_m) * (cy + d_m)
+    critical_perimeter = 2 * (cx + cy + 2 * d_m)
+
+    punching_force = max(
+        0,
+        factored_column_load - qu * critical_area
+    )
+
+    punching_stress = (
+        punching_force * 1000
+        / (critical_perimeter * 1000 * d)
+    )
+
+    beta_c = min(cx, cy) / max(cx, cy)
+    ks = min(1.0, 0.5 + beta_c)
+
+    punching_capacity = ks * 0.25 * math.sqrt(fck_mpa)
+
+    # Development length estimate.
+    # Approximate M25-and-above bond stress; verify Table 26.
+    if fck_mpa >= 25:
+        tau_bd_plain = 1.4
+    elif fck_mpa >= 20:
+        tau_bd_plain = 1.2
+    elif fck_mpa >= 15:
+        tau_bd_plain = 1.0
+    else:
+        tau_bd_plain = 0.7
+
+    tau_bd = tau_bd_plain * 1.6
+
+    development_length = (
+        bar_diameter_mm * 0.87 * fy_mpa
+        / (4 * tau_bd)
+    )
+
+    return {
+        "status": "success",
+        "design_type": "Isolated rectangular footing - preliminary",
+
+        "footing_area_m2": round(area, 3),
+        "estimated_footing_weight_kn": round(self_weight, 2),
+        "service_total_load_kn": round(service_total_load, 2),
+        "service_soil_pressure_kn_m2": round(service_pressure, 2),
+        "allowable_sbc_kn_m2": sbc_kn_m2,
+        "SBC_check": service_pressure <= sbc_kn_m2,
+
+        "factored_column_load_kn": round(factored_column_load, 2),
+        "net_factored_soil_pressure_kn_m2": round(qu, 2),
+
+        "effective_depth_mm": round(d, 2),
+
+        "flexural_design_X": steel_x,
+        "flexural_design_Y": steel_y,
+
+        "one_way_shear": {
+            "stress_X_mpa": round(tau_x, 3),
+            "stress_Y_mpa": round(tau_y, 3),
+            "note": "Compare demand with applicable IS 456 Table 19 concrete shear strength. No pass/fail conclusion is made."
+        },
+
+        "punching_shear": {
+            "critical_perimeter_m": round(critical_perimeter, 3),
+            "punching_stress_mpa": round(punching_stress, 3),
+            "permissible_stress_mpa": round(punching_capacity, 3),
+            "screening_check": punching_stress <= punching_capacity
+        },
+
+        "development_length": {
+            "estimated_Ld_mm": round(development_length, 2),
+            "note": "Verify bond stress, bar type, anchorage and actual detailing using IS 456 Table 26."
+        },
+
+        "warnings": [
+            "Assumes concentric axial column load and uniform soil pressure.",
+            "SBC check uses estimated footing self-weight only; backfill and groundwater effects are excluded.",
+            "One-way shear requires IS 456 Table 19 verification.",
+            "Punching shear screening does not replace full critical perimeter and detailing checks.",
+            "Check reinforcement distribution, anchorage, dowels, cover and development length.",
+            "No eccentric, biaxial, seismic, settlement or geotechnical design is included.",
+            "Not approved for construction; qualified structural engineer verification is mandatory."
+        ]
+    }
 if __name__ == "__main__":
     mcp.run(
         transport="streamable-http",
