@@ -993,6 +993,400 @@ def rcc_staircase_design(
             "Not approved for construction. Qualified structural engineer verification is mandatory."
         ]
     }
+
+# ==========================================
+# CIVIL ENGINEER PRO - 16 ADDITIONAL TOOLS
+# ==========================================
+
+import math
+
+
+# 10. RCC RETAINING WALL PRELIMINARY CHECK
+@mcp.tool()
+def rcc_retaining_wall_design(
+    height_m: float,
+    soil_unit_weight_kn_m3: float = 18,
+    friction_angle_deg: float = 30,
+    surcharge_kn_m2: float = 0
+) -> dict:
+    """Preliminary active earth pressure calculation for retaining wall."""
+    if height_m <= 0 or soil_unit_weight_kn_m3 <= 0:
+        return {"error": "Height and soil unit weight must be positive."}
+    if not 0 < friction_angle_deg < 90 or surcharge_kn_m2 < 0:
+        return {"error": "Invalid friction angle or surcharge."}
+
+    phi = math.radians(friction_angle_deg)
+    ka = (1 - math.sin(phi)) / (1 + math.sin(phi))
+    soil_pressure = 0.5 * ka * soil_unit_weight_kn_m3 * height_m**2
+    surcharge_pressure = ka * surcharge_kn_m2 * height_m
+    total = soil_pressure + surcharge_pressure
+
+    return {
+        "active_pressure_coefficient": round(ka, 3),
+        "soil_thrust_kN_per_m": round(soil_pressure, 2),
+        "surcharge_thrust_kN_per_m": round(surcharge_pressure, 2),
+        "total_horizontal_thrust_kN_per_m": round(total, 2),
+        "status": "Preliminary only. Check water pressure, sliding, overturning, bearing and structural design."
+    }
+
+
+# 11. BEAM LOAD CALCULATOR
+@mcp.tool()
+def beam_load_calculator(
+    span_m: float,
+    width_m: float,
+    depth_m: float,
+    concrete_density_kn_m3: float = 25,
+    additional_load_kn_m: float = 0
+) -> dict:
+    """Calculate beam self-weight and total uniformly distributed load."""
+    if min(span_m, width_m, depth_m) <= 0 or additional_load_kn_m < 0:
+        return {"error": "Dimensions must be positive and additional load non-negative."}
+
+    self_weight = width_m * depth_m * concrete_density_kn_m3
+    total_udl = self_weight + additional_load_kn_m
+
+    return {
+        "self_weight_kN_per_m": round(self_weight, 2),
+        "total_load_kN_per_m": round(total_udl, 2),
+        "total_load_kN": round(total_udl * span_m, 2),
+        "simply_supported_max_moment_kNm": round(total_udl * span_m**2 / 8, 2),
+        "simply_supported_max_shear_kN": round(total_udl * span_m / 2, 2)
+    }
+
+
+# 12. COLUMN LOAD CALCULATOR
+@mcp.tool()
+def column_load_calculator(
+    floors: int,
+    floor_load_kn: float,
+    column_self_weight_kn: float = 0,
+    beam_load_kn: float = 0
+) -> dict:
+    """Calculate accumulated service load on a column."""
+    if floors <= 0 or min(floor_load_kn, column_self_weight_kn, beam_load_kn) < 0:
+        return {"error": "Floors must be positive and loads non-negative."}
+
+    total = floors * (floor_load_kn + beam_load_kn) + column_self_weight_kn
+    return {
+        "service_load_kN": round(total, 2),
+        "floors": floors,
+        "note": "Load estimate only; include tributary area, load combinations, moments and seismic effects."
+    }
+
+
+# 13. BAR BENDING SCHEDULE
+@mcp.tool()
+def bar_bending_schedule(
+    bar_diameter_mm: float,
+    number_of_bars: int,
+    cutting_length_m: float
+) -> dict:
+    """Basic straight bar BBS and steel weight calculator."""
+    if min(bar_diameter_mm, number_of_bars, cutting_length_m) <= 0:
+        return {"error": "All inputs must be positive."}
+
+    unit_weight = bar_diameter_mm**2 / 162
+    total_length = number_of_bars * cutting_length_m
+    total_weight = total_length * unit_weight
+
+    return {
+        "bar_diameter_mm": bar_diameter_mm,
+        "number_of_bars": number_of_bars,
+        "total_length_m": round(total_length, 2),
+        "unit_weight_kg_per_m": round(unit_weight, 3),
+        "total_steel_weight_kg": round(total_weight, 2),
+        "note": "Add actual hooks, bends, laps and anchorage allowances to cutting lengths."
+    }
+
+
+# 14. CONSTRUCTION COST ESTIMATOR
+@mcp.tool()
+def construction_cost_estimator(
+    built_up_area_sqft: float,
+    rate_per_sqft: float,
+    extra_cost: float = 0
+) -> dict:
+    """Estimate construction cost from built-up area and rate."""
+    if min(built_up_area_sqft, rate_per_sqft) <= 0 or extra_cost < 0:
+        return {"error": "Area and rate must be positive; extra cost cannot be negative."}
+
+    base = built_up_area_sqft * rate_per_sqft
+    return {
+        "base_cost": round(base, 2),
+        "extra_cost": round(extra_cost, 2),
+        "total_estimated_cost": round(base + extra_cost, 2),
+        "note": "Estimate only; verify specifications, taxes, labour and local market rates."
+    }
+
+
+# 15. CEMENT SAND AGGREGATE CALCULATOR
+@mcp.tool()
+def cement_sand_aggregate_calculator(
+    wet_volume_m3: float,
+    cement_ratio: float,
+    sand_ratio: float,
+    aggregate_ratio: float,
+    dry_volume_factor: float = 1.54
+) -> dict:
+    """Estimate materials for nominal concrete mix proportions."""
+    if min(wet_volume_m3, cement_ratio, sand_ratio, aggregate_ratio, dry_volume_factor) <= 0:
+        return {"error": "All inputs must be positive."}
+
+    total_ratio = cement_ratio + sand_ratio + aggregate_ratio
+    dry_volume = wet_volume_m3 * dry_volume_factor
+
+    cement_volume = dry_volume * cement_ratio / total_ratio
+    sand_volume = dry_volume * sand_ratio / total_ratio
+    aggregate_volume = dry_volume * aggregate_ratio / total_ratio
+
+    return {
+        "cement_bags_approx": round(cement_volume / 0.0347, 2),
+        "sand_volume_m3": round(sand_volume, 3),
+        "aggregate_volume_m3": round(aggregate_volume, 3),
+        "dry_volume_m3": round(dry_volume, 3),
+        "note": "Nominal proportion estimate only; use approved mix design for structural concrete."
+    }
+
+
+# 16. PLASTER CALCULATOR
+@mcp.tool()
+def plaster_calculator(
+    wall_area_m2: float,
+    thickness_mm: float,
+    cement_ratio: float = 1,
+    sand_ratio: float = 4
+) -> dict:
+    """Estimate cement and sand for plaster."""
+    if min(wall_area_m2, thickness_mm, cement_ratio, sand_ratio) <= 0:
+        return {"error": "All inputs must be positive."}
+
+    wet_volume = wall_area_m2 * thickness_mm / 1000
+    dry_volume = wet_volume * 1.33
+    total_ratio = cement_ratio + sand_ratio
+
+    cement_volume = dry_volume * cement_ratio / total_ratio
+    sand_volume = dry_volume * sand_ratio / total_ratio
+
+    return {
+        "wet_mortar_volume_m3": round(wet_volume, 3),
+        "cement_bags_approx": round(cement_volume / 0.0347, 2),
+        "sand_volume_m3": round(sand_volume, 3)
+    }
+
+
+# 17. TILE CALCULATOR
+@mcp.tool()
+def tile_calculator(
+    floor_area_sqft: float,
+    tile_length_mm: float,
+    tile_width_mm: float,
+    wastage_percent: float = 5
+) -> dict:
+    """Calculate approximate tile quantity."""
+    if min(floor_area_sqft, tile_length_mm, tile_width_mm) <= 0:
+        return {"error": "Area and tile dimensions must be positive."}
+    if not 0 <= wastage_percent <= 50:
+        return {"error": "Wastage must be between 0 and 50 percent."}
+
+    tile_area_sqft = (tile_length_mm * tile_width_mm) / 92903.04
+    count = math.ceil(floor_area_sqft / tile_area_sqft * (1 + wastage_percent / 100))
+
+    return {
+        "tile_area_sqft": round(tile_area_sqft, 3),
+        "tiles_required": count,
+        "wastage_percent": wastage_percent
+    }
+
+
+# 18. PAINT CALCULATOR
+@mcp.tool()
+def paint_calculator(
+    wall_area_m2: float,
+    coats: int = 2,
+    coverage_m2_per_litre: float = 10
+) -> dict:
+    """Estimate paint quantity."""
+    if min(wall_area_m2, coats, coverage_m2_per_litre) <= 0:
+        return {"error": "All inputs must be positive."}
+
+    litres = wall_area_m2 * coats / coverage_m2_per_litre
+    return {
+        "paint_required_litres": round(litres, 2),
+        "area_m2": wall_area_m2,
+        "coats": coats
+    }
+
+
+# 19. SURVEYING CALCULATOR
+@mcp.tool()
+def surveying_calculator(
+    backsight_m: float,
+    foresight_m: float,
+    benchmark_rl_m: float
+) -> dict:
+    """Calculate height of instrument and reduced level."""
+    hi = benchmark_rl_m + backsight_m
+    rl = hi - foresight_m
+
+    return {
+        "height_of_instrument_m": round(hi, 3),
+        "reduced_level_m": round(rl, 3)
+    }
+
+
+# 20. EARTHWORK CALCULATOR
+@mcp.tool()
+def earthwork_calculator(
+    length_m: float,
+    width_m: float,
+    depth1_m: float,
+    depth2_m: float = None
+) -> dict:
+    """Calculate earthwork volume using average end area method."""
+    if depth2_m is None:
+        depth2_m = depth1_m
+
+    if min(length_m, width_m, depth1_m, depth2_m) < 0:
+        return {"error": "Dimensions and depths cannot be negative."}
+
+    area1 = width_m * depth1_m
+    area2 = width_m * depth2_m
+    volume = length_m * (area1 + area2) / 2
+
+    return {
+        "earthwork_volume_m3": round(volume, 3),
+        "end_area_1_m2": round(area1, 3),
+        "end_area_2_m2": round(area2, 3)
+    }
+
+
+# 21. ROAD QUANTITY CALCULATOR
+@mcp.tool()
+def road_quantity_calculator(
+    length_m: float,
+    width_m: float,
+    thickness_mm: float
+) -> dict:
+    """Calculate road layer material volume."""
+    if min(length_m, width_m, thickness_mm) <= 0:
+        return {"error": "All inputs must be positive."}
+
+    volume = length_m * width_m * thickness_mm / 1000
+    return {
+        "road_area_m2": round(length_m * width_m, 2),
+        "layer_volume_m3": round(volume, 3)
+    }
+
+
+# 22. WATER TANK CALCULATOR
+@mcp.tool()
+def water_tank_calculator(
+    length_m: float,
+    width_m: float,
+    water_depth_m: float
+) -> dict:
+    """Calculate rectangular water tank capacity."""
+    if min(length_m, width_m, water_depth_m) <= 0:
+        return {"error": "All dimensions must be positive."}
+
+    volume = length_m * width_m * water_depth_m
+    return {
+        "capacity_litres": round(volume * 1000, 2),
+        "capacity_m3": round(volume, 3)
+    }
+
+
+# 23. UNIT CONVERSION CALCULATOR
+@mcp.tool()
+def civil_unit_converter(
+    value: float,
+    from_unit: str,
+    to_unit: str
+) -> dict:
+    """Convert common civil engineering length, area, volume and weight units."""
+    units = {
+        "m": ("length", 1),
+        "mm": ("length", 0.001),
+        "cm": ("length", 0.01),
+        "ft": ("length", 0.3048),
+        "inch": ("length", 0.0254),
+        "m2": ("area", 1),
+        "sqft": ("area", 0.09290304),
+        "m3": ("volume", 1),
+        "litre": ("volume", 0.001),
+        "cft": ("volume", 0.02831685),
+        "kg": ("mass", 1),
+        "tonne": ("mass", 1000)
+    }
+
+    if from_unit not in units or to_unit not in units:
+        return {"error": "Unsupported unit."}
+
+    type1, factor1 = units[from_unit]
+    type2, factor2 = units[to_unit]
+
+    if type1 != type2:
+        return {"error": "Units must belong to the same category."}
+
+    result = value * factor1 / factor2
+    return {
+        "converted_value": round(result, 6),
+        "from_unit": from_unit,
+        "to_unit": to_unit
+    }
+
+
+# 24. CONCRETE MIX DESIGN ASSISTANT
+@mcp.tool()
+def concrete_mix_design_assistant(
+    grade: str,
+    target_mean_strength_mpa: float,
+    water_cement_ratio: float,
+    water_content_kg_m3: float
+) -> dict:
+    """Preliminary mix proportion helper, not an approved mix design."""
+    if min(target_mean_strength_mpa, water_cement_ratio, water_content_kg_m3) <= 0:
+        return {"error": "All values must be positive."}
+    if water_cement_ratio > 1:
+        return {"error": "Water cement ratio should be checked."}
+
+    cement = water_content_kg_m3 / water_cement_ratio
+
+    return {
+        "grade": grade,
+        "target_mean_strength_mpa": target_mean_strength_mpa,
+        "water_content_kg_m3": water_content_kg_m3,
+        "water_cement_ratio": water_cement_ratio,
+        "cement_content_kg_m3": round(cement, 2),
+        "note": "Aggregate proportions, durability, trial mixes and IS 10262 checks are still required."
+    }
+
+
+# 25. FOUNDATION ESTIMATOR
+@mcp.tool()
+def foundation_estimator(
+    column_load_kn: float,
+    safe_bearing_capacity_kn_m2: float,
+    depth_factor: float = 1.1
+) -> dict:
+    """Preliminary isolated footing area estimator."""
+    if min(column_load_kn, safe_bearing_capacity_kn_m2, depth_factor) <= 0:
+        return {"error": "All inputs must be positive."}
+
+    required_area = column_load_kn * depth_factor / safe_bearing_capacity_kn_m2
+    square_side = math.sqrt(required_area)
+
+    return {
+        "required_area_m2": round(required_area, 3),
+        "approx_square_footing_side_m": round(square_side, 3),
+        "note": "Preliminary sizing only. Check moments, eccentricity, punching shear, one-way shear and settlement."
+    }
+
+
+# ==========================================
+# END OF 16 ADDITIONAL TOOLS
+# ==========================================
 if __name__ == "__main__":
     mcp.run(
         transport="streamable-http",
