@@ -707,6 +707,292 @@ def rcc_footing_design(
             "Not approved for construction; qualified structural engineer verification is mandatory."
         ]
     }
+
+@mcp.tool()
+def rcc_staircase_design(
+    floor_height_mm: float,
+    riser_mm: float,
+    tread_mm: float,
+    tread_count: int,
+    waist_thickness_mm: float,
+    cover_mm: float,
+    fck_mpa: float,
+    fy_mpa: float,
+    live_load_kn_m2: float,
+    floor_finish_kn_m2: float = 1.0,
+    bar_diameter_mm: float = 12,
+    distribution_bar_diameter_mm: float = 8,
+    support_type: str = "simply_supported"
+):
+    """
+    Preliminary longitudinal RCC waist-slab staircase calculator.
+    IS 456:2000 basis.
+    One metre width design strip.
+    Not a complete staircase structural design.
+    """
+
+    values = [
+        floor_height_mm, riser_mm, tread_mm,
+        waist_thickness_mm, cover_mm,
+        fck_mpa, fy_mpa, live_load_kn_m2,
+        floor_finish_kn_m2, bar_diameter_mm,
+        distribution_bar_diameter_mm
+    ]
+
+    if any(v <= 0 for v in values):
+        return {
+            "status": "error",
+            "message": "All dimensions, loads and material strengths must be positive."
+        }
+
+    if tread_count < 1:
+        return {
+            "status": "error",
+            "message": "Tread count must be at least 1."
+        }
+
+    if support_type not in ["simply_supported", "cantilever"]:
+        return {
+            "status": "error",
+            "message": "Support type must be simply_supported or cantilever."
+        }
+
+    if riser_mm >= floor_height_mm:
+        return {
+            "status": "error",
+            "message": "Riser must be smaller than floor height."
+        }
+
+    if cover_mm + bar_diameter_mm >= waist_thickness_mm:
+        return {
+            "status": "error",
+            "message": "Insufficient waist slab effective depth."
+        }
+
+    import math
+
+    number_of_risers = round(floor_height_mm / riser_mm)
+
+    actual_riser = floor_height_mm / number_of_risers
+
+    # Staircase geometry
+    total_rise_m = floor_height_mm / 1000
+    actual_riser_m = actual_riser / 1000
+    tread_m = tread_mm / 1000
+
+    horizontal_run_m = tread_count * tread_m
+
+    slope_angle_rad = math.atan(
+        total_rise_m / horizontal_run_m
+    )
+
+    slope_angle_deg = math.degrees(slope_angle_rad)
+    cos_theta = math.cos(slope_angle_rad)
+
+    # Effective depth of waist slab
+    d = waist_thickness_mm - cover_mm - bar_diameter_mm / 2
+
+    if d <= 0:
+        return {
+            "status": "error",
+            "message": "Effective depth is not positive."
+        }
+
+    # Loads per square metre of horizontal projection
+    waist_self_weight = (
+        25 * (waist_thickness_mm / 1000) / cos_theta
+    )
+
+    step_weight = 25 * actual_riser_m / 2
+
+    dead_load = (
+        waist_self_weight
+        + step_weight
+        + floor_finish_kn_m2
+    )
+
+    service_load = dead_load + live_load_kn_m2
+    factored_load = 1.5 * service_load
+
+    # One metre wide strip
+    b = 1000
+
+    # Simple support moment coefficients
+    if support_type == "simply_supported":
+        moment_coefficient = 0.125
+    else:
+        moment_coefficient = 0.5
+
+    Mu = (
+        moment_coefficient
+        * factored_load
+        * horizontal_run_m**2
+    )
+
+    # IS 456 limiting neutral axis ratio
+    if fy_mpa <= 250:
+        xu_max_ratio = 0.53
+        min_steel_percent = 0.15
+    elif fy_mpa <= 415:
+        xu_max_ratio = 0.48
+        min_steel_percent = 0.12
+    else:
+        xu_max_ratio = 0.46
+        min_steel_percent = 0.12
+
+    xu_max = xu_max_ratio * d
+
+    Mu_lim = (
+        0.36 * fck_mpa * b * xu_max
+        * (d - 0.42 * xu_max)
+    ) / 1e6
+
+    if Mu > Mu_lim:
+        return {
+            "status": "error",
+            "message": "Moment exceeds limiting moment. Increase waist slab depth or redesign.",
+            "factored_moment_kNm_per_m": round(Mu, 2),
+            "limiting_moment_kNm_per_m": round(Mu_lim, 2)
+        }
+
+    Ast_min = (
+        min_steel_percent / 100
+        * b * waist_thickness_mm
+    )
+
+    low = 0.0
+    high = 0.04 * b * waist_thickness_mm
+
+    for _ in range(100):
+        mid = (low + high) / 2
+
+        xu = (
+            0.87 * fy_mpa * mid
+            / (0.36 * fck_mpa * b)
+        )
+
+        capacity = (
+            0.87 * fy_mpa * mid
+            * (d - 0.42 * xu)
+        ) / 1e6
+
+        if capacity < Mu:
+            low = mid
+        else:
+            high = mid
+
+    Ast_required = max(high, Ast_min)
+
+    # Main reinforcement
+    main_bar_area = math.pi * bar_diameter_mm**2 / 4
+
+    max_main_spacing = min(3 * d, 300)
+
+    main_spacing = min(
+        main_bar_area * 1000 / Ast_required,
+        max_main_spacing
+    )
+
+    main_Ast_provided = (
+        main_bar_area * 1000 / main_spacing
+    )
+
+    # Distribution reinforcement
+    dist_bar_area = (
+        math.pi * distribution_bar_diameter_mm**2 / 4
+    )
+
+    dist_Ast_min = Ast_min
+
+    max_dist_spacing = min(
+        5 * waist_thickness_mm,
+        450
+    )
+
+    dist_spacing = min(
+        dist_bar_area * 1000 / dist_Ast_min,
+        max_dist_spacing
+    )
+
+    dist_Ast_provided = (
+        dist_bar_area * 1000 / dist_spacing
+    )
+
+    # Preliminary one-way shear stress at distance d
+    shear_distance_m = max(
+        0,
+        horizontal_run_m / 2 - d / 1000
+    )
+
+    shear_force_kn_per_m = factored_load * shear_distance_m
+
+    nominal_shear_stress = (
+        shear_force_kn_per_m * 1000
+        / (b * d)
+    )
+
+    return {
+        "status": "success",
+        "design_type": "RCC waist slab staircase - preliminary",
+
+        "geometry": {
+            "floor_height_mm": floor_height_mm,
+            "number_of_risers": number_of_risers,
+            "actual_riser_mm": round(actual_riser, 2),
+            "tread_mm": tread_mm,
+            "tread_count": tread_count,
+            "horizontal_run_m": round(horizontal_run_m, 3),
+            "slope_angle_degrees": round(slope_angle_deg, 2),
+            "support_type": support_type
+        },
+
+        "loads_kn_m2": {
+            "waist_slab_self_weight": round(waist_self_weight, 2),
+            "step_weight": round(step_weight, 2),
+            "floor_finish": floor_finish_kn_m2,
+            "dead_load": round(dead_load, 2),
+            "live_load": live_load_kn_m2,
+            "service_load": round(service_load, 2),
+            "factored_load": round(factored_load, 2)
+        },
+
+        "flexural_design": {
+            "effective_depth_mm": round(d, 2),
+            "factored_moment_kNm_per_m": round(Mu, 2),
+            "limiting_moment_kNm_per_m": round(Mu_lim, 2),
+            "required_Ast_mm2_per_m": round(Ast_required, 2),
+            "provided_Ast_mm2_per_m": round(main_Ast_provided, 2),
+            "main_bar_diameter_mm": bar_diameter_mm,
+            "main_bar_spacing_mm": round(main_spacing, 2)
+        },
+
+        "distribution_reinforcement": {
+            "minimum_Ast_mm2_per_m": round(dist_Ast_min, 2),
+            "provided_Ast_mm2_per_m": round(dist_Ast_provided, 2),
+            "bar_diameter_mm": distribution_bar_diameter_mm,
+            "spacing_mm": round(dist_spacing, 2)
+        },
+
+        "shear_screening": {
+            "nominal_shear_stress_mpa": round(nominal_shear_stress, 3),
+            "note": "Compare with applicable IS 456 Table 19 and verify actual support shear."
+        },
+
+        "checks": {
+            "flexural_limiting_moment": Mu <= Mu_lim,
+            "main_reinforcement": main_Ast_provided >= Ast_required,
+            "distribution_reinforcement": dist_Ast_provided >= dist_Ast_min
+        },
+
+        "warnings": [
+            "Assumes a straight waist slab spanning longitudinally.",
+            "Landing, support beams and landing loads are excluded.",
+            "Support moment coefficients are simplified assumptions.",
+            "Deflection, development length and full shear design are not verified.",
+            "Check actual staircase geometry, reinforcement anchorage and detailing.",
+            "Not approved for construction. Qualified structural engineer verification is mandatory."
+        ]
+    }
 if __name__ == "__main__":
     mcp.run(
         transport="streamable-http",
